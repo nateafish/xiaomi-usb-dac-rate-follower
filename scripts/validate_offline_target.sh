@@ -159,6 +159,17 @@ elif [[ ${HAL_PATCH_KIND:-} == nezha-usecase-guard ]]; then
     fi
 elif [[ $ANDROID_MAJOR == 17 && -n ${QTI_PARAMETER_SITE:-} \
         && -n ${QTI_TRANSFER_SITE:-} ]]; then
+    mixed_policy=$WORK_DIR/work/policy-mixed-a17-cave.so
+    cp -p "$POLICY_DEST" "$mixed_policy"
+    "$ELFPATCHER" branch "$mixed_policy" "$CAVE_BASE" \
+        "$((CAVE_BASE + 4))" B
+    if (
+        POLICY_DEST=$mixed_policy
+        apply_target_patches
+    ) >/dev/null 2>&1; then
+        echo "Android 17 mixed native policy cave was not rejected" >&2
+        exit 1
+    fi
     mixed_parameter_hal=$WORK_DIR/work/hal-mixed-a17-parameter.so
     cp -p "$HAL_DEST" "$mixed_parameter_hal"
     "$ELFPATCHER" branch "$mixed_parameter_hal" "$QTI_PARAMETER_SITE" \

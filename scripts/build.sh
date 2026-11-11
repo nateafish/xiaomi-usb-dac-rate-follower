@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-VERSION=0.8.6
+VERSION=0.8.9
 OUTPUT_NAME="xiaomi-usb-dac-rate-follower-v${VERSION}.zip"
 
 find_clang() {
@@ -259,6 +259,12 @@ bash "$ROOT_DIR/tests/android16_target_selection_model.sh"
 
 "${CXX:-c++}" -std=c++17 -O2 -Wall -Wextra -Werror \
     "$ROOT_DIR/tools/elfpatcher/main.cpp" -o "$BUILD_DIR/elfpatcher-host"
+python3 "$ROOT_DIR/tests/elfpatcher_signature_model.py" \
+    "$BUILD_DIR/elfpatcher-host"
+python3 "$ROOT_DIR/tests/elfpatcher_plt_cave_model.py" \
+    "$BUILD_DIR/elfpatcher-host"
+python3 "$ROOT_DIR/tests/elfpatcher_plt_call_model.py" \
+    "$BUILD_DIR/elfpatcher-host" "$CLANG"
 
 "$LLVM_BIN/clang++" --target=aarch64-linux-android35 -std=c++17 -Os \
     -fPIE -pie -static-libstdc++ "$ROOT_DIR/tools/elfpatcher/main.cpp" \
@@ -282,7 +288,7 @@ cp "$BUILD_DIR/elfpatcher" "$MODULE_STAGE/bin/elfpatcher"
 cp -a "$ROOT_DIR/targets" "$MODULE_STAGE/targets"
 
 grep -q '^author=nateafish$' "$MODULE_STAGE/module.prop"
-grep -q '^version=0.8.6$' "$MODULE_STAGE/module.prop"
+grep -Fxq "version=$VERSION" "$MODULE_STAGE/module.prop"
 grep -q '^TARGET_INSTALLABLE=1$' \
     "$MODULE_STAGE/targets/android-16/target.conf"
 grep -q '^TARGET_VALIDATION_TYPE=theoretical$' \
@@ -343,6 +349,18 @@ if [[ -n ${ANDROID16_AUDIO_ROOT:-} ]]; then
     )
     if [[ -n ${ANDROID16_BASELINE:-} ]]; then
         validation_args+=("$ANDROID16_BASELINE")
+    fi
+    bash "$ROOT_DIR/scripts/validate_offline_target.sh" \
+        "${validation_args[@]}"
+fi
+
+if [[ -n ${ANDROID17_AUDIO_ROOT:-} ]]; then
+    validation_args=(
+        17 "$ANDROID17_AUDIO_ROOT" "$ROOT_DIR/dist/$OUTPUT_NAME"
+        "$BUILD_DIR/elfpatcher-host"
+    )
+    if [[ -n ${ANDROID17_BASELINE:-} ]]; then
+        validation_args+=("$ANDROID17_BASELINE")
     fi
     bash "$ROOT_DIR/scripts/validate_offline_target.sh" \
         "${validation_args[@]}"

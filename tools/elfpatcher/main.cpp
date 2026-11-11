@@ -15,14 +15,27 @@
 namespace {
 
 constexpr uint32_t kPtLoad = 1;
+constexpr uint32_t kPtDynamic = 2;
 constexpr uint32_t kPtNote = 4;
 constexpr uint32_t kPfExecute = 1;
 constexpr uint16_t kMachineAArch64 = 183;
 constexpr uint32_t kShtDynsym = 11;
 constexpr uint32_t kShtRela = 4;
+constexpr uint64_t kShfAlloc = 2;
+constexpr uint32_t kRArm64JumpSlot = 1026;
+constexpr uint8_t kGlobalFunction = 0x12;
 constexpr uint32_t kNtGnuBuildId = 3;
 constexpr int64_t kDtNull = 0;
+constexpr int64_t kDtPltRelSz = 2;
+constexpr int64_t kDtPltGot = 3;
+constexpr int64_t kDtStrTab = 5;
+constexpr int64_t kDtSymTab = 6;
+constexpr int64_t kDtRela = 7;
+constexpr int64_t kDtStrSz = 10;
+constexpr int64_t kDtSymEnt = 11;
 constexpr int64_t kDtSoname = 14;
+constexpr int64_t kDtPltRel = 20;
+constexpr int64_t kDtJmpRel = 23;
 
 #pragma pack(push, 1)
 struct Elf64Ehdr {
@@ -103,6 +116,8 @@ struct Range {
     uint64_t end;
 };
 
+int64_t signExtend(uint64_t value, unsigned bits);
+
 uint64_t parseNumber(const std::string& value) {
     size_t used = 0;
     const uint64_t result = std::stoull(value, &used, 0);
@@ -160,6 +175,18 @@ Pattern parsePattern(const std::string& text) {
         }
     }
     return result;
+}
+
+std::vector<Pattern> parsePatternAlternatives(const std::string& text) {
+    std::vector<Pattern> patterns;
+    size_t begin = 0;
+    while (true) {
+        const size_t end = text.find('|', begin);
+        patterns.push_back(parsePattern(text.substr(begin, end - begin)));
+        if (end == std::string::npos) break;
+        begin = end + 1;
+    }
+    return patterns;
 }
 
 std::string hexBytes(const uint8_t* data, size_t size) {
@@ -228,7 +255,7 @@ class ElfFile {
 
     bool isExecutableRange(uint64_t offset, uint64_t size) const {
         for (const auto& range : loadRanges(true)) {
-            if (offset >= range.begin && size <= range.end - offset) return true;
+            if (offset >= range.begin && offset <= range.end && size <= range.end - offset) return true;
         }
         return false;
     }
@@ -287,7 +314,8 @@ class ElfFile {
         return range->begin;
     }
 
-    uint64_t pltOffset(const std::string& name) const {
+    uint64_t pltOffset(const std::string& name,
+                       std::optional<uint64_t> callTarget = std::nullopt) const {
         const auto* relocations = findSection(".rela.plt");
         const auto* plt = findSection(".plt");
         if (!relocations || !plt || relocations->type != kShtRela ||
@@ -305,20 +333,43 @@ class ElfFile {
         requireRange(symbols.offset, symbols.size);
         requireRange(strings.offset, strings.size);
         requireRange(plt->offset, plt->size);
+        const auto* got = findSection(".got.plt");
+        if (callTarget) {
+            if (!got || relocations->info >= sections_.size() ||
+                &sections_[relocations->info] != got ||
+                relocations->size % sizeof(Elf64Rela) != 0 ||
+                symbols.size % sizeof(Elf64Sym) != 0) {
+                throw std::runtime_error("invalid verified PLT tables");
+            }
+            if (*callTarget % 4 != 0 || *callTarget < plt->offset || plt->size < 16 ||
+                *callTarget - plt->offset > plt->size - 16 || !isExecutableRange(*callTarget, 16)) {
+                throw std::runtime_error("BL target is not inside executable PLT");
+            }
+            for (const auto* section : {plt, relocations, &symbols, &strings, got}) {
+                requireMappedSection(*section);
+            }
+            requireDynamicValues({{kDtJmpRel, relocations->addr}, {kDtPltRelSz, relocations->size},
+                                  {kDtPltRel, kDtRela}, {kDtSymTab, symbols.addr},
+                                  {kDtSymEnt, sizeof(Elf64Sym)}, {kDtStrTab, strings.addr},
+                                  {kDtStrSz, strings.size}, {kDtPltGot, got->addr}});
+        }
         const uint64_t count = relocations->size / sizeof(Elf64Rela);
         uint64_t entrySize = 0;
         uint64_t headerSize = 0;
-        for (const uint64_t candidateEntry : {uint64_t{24}, uint64_t{16}}) {
-            for (const uint64_t candidateHeader : {uint64_t{32}, uint64_t{16}}) {
-                if (plt->size == candidateHeader + count * candidateEntry) {
-                    entrySize = candidateEntry;
-                    headerSize = candidateHeader;
-                    break;
+        if (!callTarget) {
+            for (const uint64_t candidateEntry : {uint64_t{24}, uint64_t{16}}) {
+                for (const uint64_t candidateHeader : {uint64_t{32}, uint64_t{16}}) {
+                    if (plt->size == candidateHeader + count * candidateEntry) {
+                        entrySize = candidateEntry;
+                        headerSize = candidateHeader;
+                        break;
+                    }
                 }
+                if (entrySize != 0) break;
             }
-            if (entrySize != 0) break;
+            if (entrySize == 0) throw std::runtime_error("unknown AArch64 PLT layout");
         }
-        if (entrySize == 0) throw std::runtime_error("unknown AArch64 PLT layout");
+        std::optional<uint64_t> verifiedSlot;
         for (uint64_t index = 0; index < count; ++index) {
             Elf64Rela relocation{};
             std::memcpy(&relocation,
@@ -336,11 +387,31 @@ class ElfFile {
             const size_t remaining = static_cast<size_t>(strings.size - symbol.name);
             if (std::memchr(candidate, '\0', remaining) == nullptr) continue;
             if (name != candidate) continue;
-            const uint64_t result = plt->offset + headerSize + index * entrySize;
-            if (!isExecutableRange(result, entrySize)) {
-                throw std::runtime_error("resolved PLT entry is not executable");
+            if (!callTarget) {
+                const uint64_t result = plt->offset + headerSize + index * entrySize;
+                if (!isExecutableRange(result, entrySize)) {
+                    throw std::runtime_error("resolved PLT entry is not executable");
+                }
+                return result;
             }
-            return result;
+            if (verifiedSlot || static_cast<uint32_t>(relocation.info) != kRArm64JumpSlot ||
+                relocation.addend != 0 || symbol.shndx != 0 || symbol.value != 0 ||
+                symbol.info != kGlobalFunction || (symbol.other & 3u) != 0) {
+                throw std::runtime_error("expected one imported function JUMP_SLOT: " + name);
+            }
+            requirePltStub(*callTarget, *got, relocation.offset);
+            verifiedSlot = relocation.offset;
+        }
+        if (callTarget && verifiedSlot) {
+            size_t bindings = 0;
+            for (uint64_t index = 0; index < count; ++index) {
+                Elf64Rela relocation{};
+                std::memcpy(&relocation, data_.data() + relocations->offset + index * sizeof(relocation),
+                            sizeof(relocation));
+                if (relocation.offset == *verifiedSlot) ++bindings;
+            }
+            if (bindings != 1) throw std::runtime_error("ambiguous PLT GOT slot binding");
+            return *callTarget;
         }
         throw std::runtime_error("imported PLT symbol not found: " + name);
     }
@@ -378,6 +449,85 @@ class ElfFile {
         if (!std::all_of(data_.begin() + after, data_.begin() + start,
                          [](uint8_t value) { return value == 0; })) {
             throw std::runtime_error("non-zero alignment padding after cave anchor");
+        }
+        return start;
+    }
+
+    uint64_t reservePltCave(uint64_t requiredSize) {
+        const auto* plt = findSection(".plt");
+        if (!plt || plt->type != 1 || (plt->flags & 6) != 6 ||
+            plt->size == 0 || requiredSize == 0 || requiredSize % 4 != 0) {
+            throw std::runtime_error("invalid PLT-tail cave geometry");
+        }
+        requireRange(plt->offset, plt->size);
+        const uint64_t start = plt->offset + plt->size;
+        requireRange(start, requiredSize);
+        const uint64_t end = start + requiredSize;
+        if (start % 4 != 0 || start == 0 ||
+            (start - 1) / 4096 != (end - 1) / 4096) {
+            throw std::runtime_error("PLT-tail cave would add an executable page");
+        }
+        std::optional<size_t> owner;
+        bool reserved = false;
+        for (size_t index = 0; index < programs_.size(); ++index) {
+            const auto& program = programs_[index];
+            if (program.type != kPtLoad || program.flags != 5 ||
+                program.memsz != program.filesz || program.offset > plt->offset) continue;
+            requireRange(program.offset, program.filesz);
+            const uint64_t boundary = program.offset + program.filesz;
+            if (boundary != start && boundary != end) continue;
+            if (program.align < 4096 || (program.align & (program.align - 1)) != 0 ||
+                program.offset % program.align != program.vaddr % program.align ||
+                program.vaddr > std::numeric_limits<uint64_t>::max() - (end - program.offset) ||
+                plt->addr != program.vaddr + plt->offset - program.offset) {
+                throw std::runtime_error("incompatible PLT-tail load segment");
+            }
+            if (owner) throw std::runtime_error("ambiguous PLT-tail load segment");
+            owner = index;
+            reserved = boundary == end;
+        }
+        if (!owner) throw std::runtime_error("PLT is not at a compatible executable segment tail");
+        auto& program = programs_[*owner];
+        const uint64_t address = program.vaddr + start - program.offset;
+        const auto overlaps = [](uint64_t lower, uint64_t upper,
+                                 uint64_t offset, uint64_t size) {
+            if (offset > std::numeric_limits<uint64_t>::max() - size) {
+                throw std::runtime_error("ELF range overflows");
+            }
+            return size != 0 && offset < upper && lower < offset + size;
+        };
+        if (overlaps(start, end, header_.phoff,
+                     static_cast<uint64_t>(header_.phnum) * header_.phentsize) ||
+            overlaps(start, end, header_.shoff,
+                     static_cast<uint64_t>(header_.shnum) * header_.shentsize)) {
+            throw std::runtime_error("PLT-tail cave overlaps an ELF header table");
+        }
+        for (size_t index = 0; index < programs_.size(); ++index) {
+            if (index == *owner) continue;
+            const auto& other = programs_[index];
+            if (overlaps(start, end, other.offset, other.filesz) ||
+                (other.type == kPtLoad &&
+                 overlaps(address, address + requiredSize, other.vaddr, other.memsz))) {
+                throw std::runtime_error("PLT-tail cave overlaps another segment");
+            }
+        }
+        for (const auto& section : sections_) {
+            if ((section.type != 8 && overlaps(start, end, section.offset, section.size)) ||
+                ((section.flags & 2) &&
+                 overlaps(address, address + requiredSize, section.addr, section.size))) {
+                throw std::runtime_error("PLT-tail cave overlaps a section");
+            }
+        }
+        if (!reserved && !std::all_of(data_.begin() + start, data_.begin() + end,
+                                      [](uint8_t value) { return value == 0; })) {
+            throw std::runtime_error("PLT-tail padding is occupied");
+        }
+        if (!reserved) {
+            program.filesz = end - program.offset;
+            program.memsz = program.filesz;
+            std::memcpy(data_.data() + header_.phoff + *owner * header_.phentsize,
+                        &program, sizeof(program));
+            save();
         }
         return start;
     }
@@ -450,19 +600,30 @@ class ElfFile {
     }
 
     uint64_t findUnique(const std::string& domain, const Pattern& pattern) const {
+        return findUnique(domain, std::vector<Pattern>{pattern});
+    }
+
+    uint64_t findUnique(const std::string& domain,
+                        const std::vector<Pattern>& patterns) const {
         std::vector<uint64_t> matches;
-        for (const auto& range : resolveDomain(domain)) {
-            if (pattern.bytes.size() > range.end - range.begin) continue;
-            const uint64_t last = range.end - pattern.bytes.size();
-            for (uint64_t offset = range.begin; offset <= last; ++offset) {
-                bool equal = true;
-                for (size_t index = 0; index < pattern.bytes.size(); ++index) {
-                    if (pattern.mask[index] && data_[offset + index] != pattern.bytes[index]) {
-                        equal = false;
-                        break;
+        const auto ranges = resolveDomain(domain);
+        for (const auto& pattern : patterns) {
+            for (const auto& range : ranges) {
+                if (pattern.bytes.size() > range.end - range.begin) continue;
+                const uint64_t last = range.end - pattern.bytes.size();
+                for (uint64_t offset = range.begin; offset <= last; ++offset) {
+                    bool equal = true;
+                    for (size_t index = 0; index < pattern.bytes.size(); ++index) {
+                        if (pattern.mask[index] && data_[offset + index] != pattern.bytes[index]) {
+                            equal = false;
+                            break;
+                        }
                     }
+                    if (equal && std::find(matches.begin(), matches.end(), offset) == matches.end()) {
+                        matches.push_back(offset);
+                    }
+                    if (matches.size() > 1) break;
                 }
-                if (equal) matches.push_back(offset);
                 if (matches.size() > 1) break;
             }
             if (matches.size() > 1) break;
@@ -479,6 +640,77 @@ class ElfFile {
     }
 
   private:
+    void requireMappedSection(const Elf64Shdr& section) const {
+        requireRange(section.offset, section.size);
+        if (section.size != 0 && (section.flags & kShfAlloc) != 0) {
+            for (const auto& program : programs_) {
+                if (program.type != kPtLoad || section.offset < program.offset ||
+                    section.addr < program.vaddr) continue;
+                const uint64_t offset = section.offset - program.offset;
+                if (offset <= program.filesz && section.size <= program.filesz - offset &&
+                    section.addr - program.vaddr == offset) return;
+            }
+        }
+        throw std::runtime_error("section is not fully mapped at its declared address");
+    }
+
+    void requireDynamicValues(const std::vector<std::pair<int64_t, uint64_t>>& expected) const {
+        const auto* dynamic = findSection(".dynamic");
+        if (!dynamic || dynamic->entsize != sizeof(Elf64Dyn) || dynamic->size % sizeof(Elf64Dyn) != 0) {
+            throw std::runtime_error("invalid dynamic table for verified PLT");
+        }
+        requireMappedSection(*dynamic);
+        size_t dynamicSegments = 0;
+        for (const auto& program : programs_) {
+            if (program.type != kPtDynamic) continue;
+            if (program.offset != dynamic->offset || program.vaddr != dynamic->addr ||
+                program.filesz != dynamic->size || program.memsz < program.filesz) {
+                throw std::runtime_error("PT_DYNAMIC disagrees with dynamic section");
+            }
+            ++dynamicSegments;
+        }
+        if (dynamicSegments != 1) throw std::runtime_error("expected one PT_DYNAMIC");
+        std::vector<bool> seen(expected.size(), false);
+        for (uint64_t cursor = 0; cursor < dynamic->size; cursor += sizeof(Elf64Dyn)) {
+            Elf64Dyn entry{};
+            std::memcpy(&entry, data_.data() + dynamic->offset + cursor, sizeof(entry));
+            if (entry.tag == kDtNull) {
+                if (std::all_of(seen.begin(), seen.end(), [](bool found) { return found; })) return;
+                break;
+            }
+            for (size_t index = 0; index < expected.size(); ++index) {
+                if (entry.tag != expected[index].first) continue;
+                if (seen[index] || entry.value != expected[index].second) {
+                    throw std::runtime_error("dynamic tag disagrees with PLT tables");
+                }
+                seen[index] = true;
+            }
+        }
+        throw std::runtime_error("incomplete dynamic tags for verified PLT");
+    }
+
+    void requirePltStub(uint64_t offset, const Elf64Shdr& got, uint64_t slot) const {
+        if (slot < got.addr || slot % 8 != 0 || got.size < 8 || slot - got.addr > got.size - 8) {
+            throw std::runtime_error("PLT relocation does not address a GOT slot");
+        }
+        const uint32_t page = read32(offset);
+        const uint32_t load = read32(offset + 4);
+        const uint32_t add = read32(offset + 8);
+        const uint32_t branch = read32(offset + 12);
+        if ((page & 0x9f00001fu) != 0x90000010u ||
+            (load & 0xffc003ffu) != 0xf9400211u ||
+            (add & 0xffc003ffu) != 0x91000210u || branch != 0xd61f0220u) {
+            throw std::runtime_error("unsupported AArch64 PLT stub instructions");
+        }
+        const uint64_t pageImmediate = ((page >> 29) & 3u) | ((page >> 3) & 0x1ffffcu);
+        const uint64_t base = (offsetToVaddr(offset) & ~uint64_t{0xfff}) +
+                              static_cast<uint64_t>(signExtend(pageImmediate, 21) * 4096);
+        const uint64_t loadOffset = ((load >> 10) & 0xfffu) * 8u;
+        if (loadOffset != ((add >> 10) & 0xfffu) || slot < loadOffset || base != slot - loadOffset) {
+            throw std::runtime_error("PLT stub does not use the expected relocation GOT slot");
+        }
+    }
+
     std::string sectionName(const Elf64Shdr& section) const {
         if (section.name >= sectionNames_.end - sectionNames_.begin) return {};
         const char* value = reinterpret_cast<const char*>(
@@ -582,12 +814,14 @@ void usage() {
     std::cerr
         << "usage:\n"
         << "  elfpatcher info ELF\n"
-        << "  elfpatcher find ELF DOMAIN PATTERN\n"
+        << "  elfpatcher find ELF DOMAIN PATTERN[|ALTERNATIVE...]\n"
         << "  elfpatcher symbol ELF NAME\n"
         << "  elfpatcher plt ELF NAME\n"
+        << "  elfpatcher assert-plt-call ELF OFFSET NAME\n"
         << "  elfpatcher branch-target ELF OFFSET\n"
         << "  elfpatcher word ELF OFFSET\n"
         << "  elfpatcher cave-after ELF ANCHOR ANCHOR_SIZE REQUIRED_SIZE ALIGNMENT\n"
+        << "  elfpatcher plt-cave ELF REQUIRED_SIZE\n"
         << "  elfpatcher replace ELF DOMAIN PATTERN DELTA REPLACEMENT\n"
         << "  elfpatcher assert-zero ELF OFFSET SIZE exec|load\n"
         << "  elfpatcher branch ELF FROM_OFFSET TO_OFFSET B|BL\n"
@@ -636,7 +870,7 @@ int main(int argc, char** argv) {
         }
 
         if (command == "find" && argc == 5) {
-            const uint64_t offset = elf.findUnique(argv[3], parsePattern(argv[4]));
+            const uint64_t offset = elf.findUnique(argv[3], parsePatternAlternatives(argv[4]));
             std::cout << "0x" << std::hex << offset << "\n";
             return 0;
         }
@@ -648,6 +882,22 @@ int main(int argc, char** argv) {
 
         if (command == "plt" && argc == 4) {
             std::cout << "0x" << std::hex << elf.pltOffset(argv[3]) << "\n";
+            return 0;
+        }
+
+        if (command == "assert-plt-call" && argc == 5) {
+            const uint64_t site = parseNumber(argv[3]);
+            if (site % 4 != 0 || !elf.isExecutableRange(site, 4)) {
+                throw std::runtime_error("unaligned or non-executable PLT call site");
+            }
+            const uint64_t from = elf.offsetToVaddr(site);
+            const uint32_t instruction = elf.read32(site);
+            if (from % 4 != 0 || (instruction & 0xfc000000u) != 0x94000000u) {
+                throw std::runtime_error("expected direct AArch64 BL");
+            }
+            const uint64_t targetAddress = from +
+                    static_cast<uint64_t>(signExtend(instruction & 0x03ffffffu, 26) * 4);
+            elf.pltOffset(argv[4], elf.vaddrToOffset(targetAddress));
             return 0;
         }
 
@@ -673,6 +923,11 @@ int main(int argc, char** argv) {
                     parseNumber(argv[3]), parseNumber(argv[4]),
                     parseNumber(argv[5]), parseNumber(argv[6]));
             std::cout << "0x" << std::hex << result << "\n";
+            return 0;
+        }
+
+        if (command == "plt-cave" && argc == 4) {
+            std::cout << "0x" << std::hex << elf.reservePltCave(parseNumber(argv[3])) << "\n";
             return 0;
         }
 

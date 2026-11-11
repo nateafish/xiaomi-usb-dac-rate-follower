@@ -9,6 +9,9 @@
 | 机型 | 代号 | 系统 / 固件基线 | 验证状态 | 模块状态 | 适配类型 |
 | --- | --- | --- | --- | --- | --- |
 | Xiaomi 17 Ultra | `nezha` | Android 17 / API 37<br>`OS4.0.0.15 / OS4.0.0.17.XPACNXM` | **实机验证** | 可安装 | AIDL v3 / 原生 HIFI 修复 |
+| Xiaomi 17 Ultra | `nezha` | Android 17 / API 37<br>`OS4.0.0.28.XPACNXM` | **OTA 离线验证，未实机测试** | 可安装 | AIDL v3 / 新版指令签名 |
+| Xiaomi 17 Ultra | `nezha` | Android 17 / API 37<br>`OS4.0.5.0.XPACNXM` | **设备原库离线验证，未刷入测试** | 可安装 | AIDL v3 / 新版签名与补丁空间适配 |
+| Xiaomi 17 Ultra | `nezha` | Android 17 / API 37<br>`OS4.0.7.0.XPACNXM` | **设备原库离线验证；v0.8.9 实机试用无异常反馈** | 可安装 | 六个目标库与 OS4.0.5.0 相同 |
 | Xiaomi 17 Ultra | `nezha` | Android 16 / API 36<br>`OS3.0.309.0.WPACNXM` | **理论适配（OTA 离线）** | 可安装（安装时提示） | AIDL v3 / 原生 HIFI 移植 |
 | Xiaomi 17 | `pudding` | Android 16 / API 36<br>`OS3.0.315.0.WPCCNXM` | **理论适配（OTA 离线）** | 可安装（安装时提示） | AIDL v3 / HAL 移植 |
 | Xiaomi 17 Max | `byron` | Android 16 / API 36<br>`OS3.0.308.0.WAFCNXM` | **理论适配（OTA 离线）** | 可安装（安装时提示） | AIDL v3 / HAL 移植 |
@@ -18,6 +21,10 @@
 | Xiaomi 15 | `dada` | Android 16 / API 36<br>`OS3.0.305.0.WOCCNXM` | **理论适配（OTA 离线）** | 可安装（安装时提示） | AIDL v2 / PAL 工作线程移植 |
 
 “实机验证”表示已在真实设备、USB DAC 和实际播放器上完整测试通过；“理论适配”表示已从官方完整 OTA 提取底层库，通过汇编指令注入、分支重定位计算以及两次应用的幂等性验证（确认补丁逻辑在重复应用时状态收敛且不破坏 ELF 结构），但尚未在物理真机上运行验证。安装理论适配目标时，安装器会显示醒目警告；按任一音量键确认后才会继续。
+
+`v0.8.7` 补充了 `OS4.0.0.28.XPACNXM` 的框架指令签名，并保留旧版支持。新版固件已通过离线修补、重复应用和混合补丁状态拒绝测试；具体偏移和原始库校验值见[适配记录](docs/android17-nezha-os4-28.md)。该固件仍按已有 Nezha 机型基线安装，这一判断不代表新版固件已经实机验证。
+
+`v0.8.8` 支持 `OS4.0.5.0.XPACNXM`。该版本缩小了原有代码空洞，模块改用经过边界检查的 ELF 尾部填充区，并补充四处精确签名。验证只修改电脑上的原库副本，不需要先安装 overlay；实际刷入的挂载前提仍然保留。详见[本次适配记录](docs/android17-nezha-os4-5-0.md)。
 
 > 本模块支持 Magisk，或安装了有效 metamodule（如 meta-overlayfs）的 KernelSU。
 
@@ -32,7 +39,7 @@
 
 输出仅作用于 **USB Audio（外接 USB DAC）**；扬声器外放、蓝牙耳机、模拟音频以及系统混合通道均不受模块影响。
 
-对于未在列表中明确记录的其他高通 Android 17 设备或后续系统 OTA 更新，安装时会弹出未验证提示。模块不会单纯因为系统版本号或哈希变化就直接报错拦截，安装时动态分析底层系统库的指令签名、内存对象布局以及补丁安全空间；只有在确认各项底层结构完全吻合且能够安全修补时才放行刷入，尽量保障后续 OTA 小版本更新能够直接兼容。
+安装器会对未记录的设备组合提示未验证；同一机型更新了系统，仍需核对当前原厂库。安装时重新检查指令签名、对象布局和补丁空间，版本号或哈希变化本身不构成拒绝条件。Nezha 升级前先卸载模块，升级后用[只读预检](docs/nezha-os4-ota.md)确认原包能否复用，再决定是否安装。
 
 > **警告 / 免责声明**：由于本模块涉及系统音频 HAL 与底层库的二进制修改，使用本模块存在一定风险，可能导致卡第一屏、音频服务反复崩溃无声等不可预测问题。请确保您具备处理相关异常的能力。**使用风险自负**。
 
@@ -161,6 +168,9 @@ follow the track between 44.1, 48, 88.2, 96, 176.4, 192 and 384 kHz.
 | Model             | Codename   | OS / firmware baseline                       | Validation status                  | Module status                 | Adaptation type                  |
 | ----------------- | ---------- | -------------------------------------------- | ---------------------------------- | ----------------------------- | -------------------------------- |
 | Xiaomi 17 Ultra   | `nezha`    | Android 17 / API 37<br>`OS4.0.0.15 / OS4.0.0.17.XPACNXM`  | **Hardware verified**              | Installable                   | AIDL v3 / native HIFI fix        |
+| Xiaomi 17 Ultra   | `nezha`    | Android 17 / API 37<br>`OS4.0.0.28.XPACNXM` | **Offline OTA validated; not hardware tested** | Installable | AIDL v3 / updated instruction signatures |
+| Xiaomi 17 Ultra   | `nezha`    | Android 17 / API 37<br>`OS4.0.5.0.XPACNXM` | **Offline validated against device libraries; not installed** | Installable | AIDL v3 / updated signatures and cave allocation |
+| Xiaomi 17 Ultra   | `nezha`    | Android 17 / API 37<br>`OS4.0.7.0.XPACNXM` | **Offline validated; no issues reported in on-device testing of v0.8.9** | Installable | All six target libraries match OS4.0.5.0 |
 | Xiaomi 17 Ultra   | `nezha`    | Android 16 / API 36<br>`OS3.0.309.0.WPACNXM` | **Theoretical (offline OTA)**      | Installable with warning      | AIDL v3 / native HIFI port       |
 | Xiaomi 17         | `pudding`  | Android 16 / API 36<br>`OS3.0.315.0.WPCCNXM` | **Theoretical (offline OTA)**      | Installable with warning      | AIDL v3 / HAL port               |
 | Xiaomi 17 Max     | `byron`    | Android 16 / API 36<br>`OS3.0.308.0.WAFCNXM` | **Theoretical (offline OTA)**      | Installable with warning      | AIDL v3 / HAL port               |
@@ -192,7 +202,7 @@ Player allowlist:
 
 Modifications apply strictly to **USB Audio (external USB DAC)**; built-in speakers, Bluetooth, analogue audio, and system mixed routes are not affected by this module.
 
-For unlisted Qualcomm Android 17 devices or subsequent OTA system updates, the installer displays an unverified warning. The module does not simply block installation based on Build ID or hash changes; it dynamically analyzes the instruction signatures, object memory layout, and available patch space of system libraries at install time. Installation proceeds only when all structural safety checks match completely, ensuring compatibility across minor OTA updates while preventing unsafe modifications.
+The installer warns about unverified device combinations. A firmware update on the same device still warrants checking the current stock libraries. Installation checks instruction signatures, object layout and patch space rather than rejecting a version or hash change alone. On Nezha, remove the module before an OTA and run the [read-only compatibility check](docs/nezha-os4-ota.md) afterwards before reinstalling.
 
 > **Warning / Disclaimer**: Because this module modifies low-level audio HAL and system binaries, using it carries inherent risks, including bootloops or audioserver crash loops. Please ensure you have the capability to recover your device. **Use at your own risk**.
 

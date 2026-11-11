@@ -53,9 +53,23 @@ apply_target_patches() {
         || abort "! Cannot resolve idle-rate caller"
     IDLE_CALLER_SITE=$(offset_add "$IDLE_CALLER_SITE" \
         "$LIFECYCLE_IDLE_CALLER_SITE_DELTA")
+    default_match=$(ep_find "$POLICY_DEST" "symbol:$HIFI_DEFAULT_FUNCTION" "$HIFI_DEFAULT_CONTEXT" \
+        'hifi_playback dynamic default') || abort "! Cannot resolve HIFI default"
+    default_call=$(offset_add "$default_match" "$HIFI_DEFAULT_PROFILE_CALL_DELTA")
+    call_check=$($ELFPATCHER assert-plt-call "$POLICY_DEST" "$default_call" \
+        "$HIFI_DEFAULT_PROFILE_PLT" 2>&1) \
+        || abort "! HIFI default profile call is incompatible: $call_check"
+    DEFAULT_SITE=$(offset_add "$default_match" "$HIFI_DEFAULT_SITE_DELTA")
     cave_anchor=$(ep_find "$POLICY_DEST" exec "$LIFECYCLE_CAVE_ANCHOR" \
         'native executable-cave anchor') || abort "! Cannot resolve executable cave"
     CAVE_BASE=$(offset_add "$cave_anchor" "$LIFECYCLE_CAVE_DELTA")
+    CAVE_BOUNDARY=$(ep_symbol "$POLICY_DEST" "$LIFECYCLE_CAVE_BOUNDARY_SYMBOL" \
+        'native policy CFI boundary') || abort "! Cannot resolve native policy cave boundary"
+    if [ $(( CAVE_BASE + LIFECYCLE_CAVE_CAPACITY )) -gt $(( CAVE_BOUNDARY )) ]; then
+        CAVE_BASE=$($ELFPATCHER plt-cave "$POLICY_DEST" "$LIFECYCLE_CAVE_CAPACITY") \
+            || abort "! Cannot reserve safe native policy PLT-tail padding"
+        ui_print "- Using validated native policy PLT-tail padding"
+    fi
     SELECT_CAVE=$(offset_add "$CAVE_BASE" \
         "$A17_NATIVE_HIFI_SYMBOL_NATIVE_HIFI_SELECT_HOOK")
     APP_CAVE=$(offset_add "$CAVE_BASE" \
@@ -71,9 +85,6 @@ apply_target_patches() {
     DEFAULT_CAVE=$(offset_add "$CAVE_BASE" 960)
     ARBITRATION_CAVE=$(offset_add "$CAVE_BASE" 1048)
 
-    default_match=$(ep_find "$POLICY_DEST" exec "$HIFI_DEFAULT_CONTEXT" \
-        'hifi_playback dynamic default') || abort "! Cannot resolve HIFI default"
-    DEFAULT_SITE=$(offset_add "$default_match" "$HIFI_DEFAULT_SITE_DELTA")
     gate_match=$(ep_find "$POLICY_DEST" exec "$USB_GATE_CONTEXT" \
         'USB sampling-rate sender gate') || abort "! Cannot resolve USB sender gate"
     GATE_SITE=$(offset_add "$gate_match" "$USB_GATE_SITE_DELTA")

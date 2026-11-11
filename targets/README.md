@@ -31,6 +31,21 @@ Use-case manifests own the semantic signatures and patch intent. Absolute
 offsets shown in research notes are diagnostics only and must not be used as
 the sole installation decision.
 
+For `find`, a manifest may separate independently verified firmware signatures
+with `|`. Matching uses the union of their file offsets: overlapping alternatives
+at the same offset count once, while zero or multiple distinct offsets abort.
+Each alternative retains the same call-site delta and payload ABI. Android 17
+includes the original Nezha signatures and the OS4.0.0.28 / OS4.0.5.0 equivalents; it does
+not choose signatures by firmware name or Build ID.
+
+When a recognized policy cave no longer fits before `__cfi_check`, Android 17
+can reserve existing zero padding immediately after `.plt`. `plt-cave` extends
+only the owning read/execute segment's file and memory sizes, within its existing
+last 4 KiB page. It rejects other segment/section/header overlap, writable code,
+BSS, occupied stock padding, and ambiguous ownership. File size, segment offsets,
+permissions, and CFI code remain unchanged. Payload injection still requires
+zero bytes or an exact already-patched payload.
+
 The module ZIP carries one runtime patch driver per Android major version.
 Android 17 is installable after all target and semantic checks pass. Android
 16 is `theoretical-preview`: its route, dynamic-default, MixerThread, USB table
