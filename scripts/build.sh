@@ -8,11 +8,13 @@ OUTPUT_NAME="xiaomi-usb-dac-rate-follower-v${VERSION}.zip"
 find_clang() {
     local root candidate sdk_root
     for root in "${ANDROID_NDK_HOME:-}" "${ANDROID_NDK_ROOT:-}"; do
-        candidate="$root/toolchains/llvm/prebuilt"
-        if [[ -d "$candidate" ]]; then
-            find "$candidate" -mindepth 3 -maxdepth 3 -name clang -print -quit
-            return
-        fi
+        [[ -n "$root" ]] || continue
+        for candidate in "$root"/toolchains/llvm/prebuilt/*/bin/clang; do
+            if [[ -f "$candidate" && -x "$candidate" ]]; then
+                printf '%s\n' "$candidate"
+                return
+            fi
+        done
     done
     sdk_root=${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}
     if [[ -n "$sdk_root" ]]; then
@@ -22,7 +24,7 @@ find_clang() {
 }
 
 CLANG=$(find_clang)
-[[ -x "$CLANG" ]] || {
+[[ -f "$CLANG" && -x "$CLANG" ]] || {
     echo "Android NDK LLVM toolchain not found" >&2
     exit 1
 }
