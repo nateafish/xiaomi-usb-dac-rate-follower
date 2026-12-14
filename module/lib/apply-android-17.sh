@@ -60,8 +60,12 @@ apply_target_patches() {
         "$HIFI_DEFAULT_PROFILE_PLT" 2>&1) \
         || abort "! HIFI default profile call is incompatible: $call_check"
     DEFAULT_SITE=$(offset_add "$default_match" "$HIFI_DEFAULT_SITE_DELTA")
-    cave_anchor=$(ep_find "$POLICY_DEST" exec "$LIFECYCLE_CAVE_ANCHOR" \
+    cave_anchor=$(ep_find "$POLICY_DEST" "symbol:$LIFECYCLE_CAVE_FUNCTION" "$LIFECYCLE_CAVE_ANCHOR" \
         'native executable-cave anchor') || abort "! Cannot resolve executable cave"
+    cave_call=$(offset_add "$cave_anchor" "$LIFECYCLE_CAVE_CALL_DELTA")
+    call_check=$($ELFPATCHER assert-plt-call "$POLICY_DEST" "$cave_call" \
+        "$LIFECYCLE_CAVE_CALL_PLT" 2>&1) \
+        || abort "! Native policy cave owner call is incompatible: $call_check"
     CAVE_BASE=$(offset_add "$cave_anchor" "$LIFECYCLE_CAVE_DELTA")
     CAVE_BOUNDARY=$(ep_symbol "$POLICY_DEST" "$LIFECYCLE_CAVE_BOUNDARY_SYMBOL" \
         'native policy CFI boundary') || abort "! Cannot resolve native policy cave boundary"

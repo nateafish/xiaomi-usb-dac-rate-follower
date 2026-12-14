@@ -33,16 +33,18 @@
 
 ## 系统更新前后怎么做
 
+`OS4.0.9.0` 请使用 `v0.8.10`；该固件的四个目标库已有变化，旧包会拒绝安装。[适配记录](android17-nezha-os4-9-0.md)保存了本次的原库校验值和回归结果。
+
 1. **更新前卸载本模块，重启确认原厂库。** 旧模块目录里保存的是上一次安装生成的覆盖库。系统升级不等于重新运行模块安装器；如果旧覆盖仍被挂载，新系统就可能加载旧库。
 2. **更新后先预检。** 恢复 ADB root 后，在与 ZIP 对应的源码检出中运行以下命令。将 `<ADB_SERIAL>` 换成 `adb devices` 显示的设备序列号或无线调试地址。输出目录必须不存在；命令不安装或修改设备，失败时保留已采集的证据。
 
    ```sh
    bash scripts/check_nezha_ota.sh '<ADB_SERIAL>' \
-     dist/xiaomi-usb-dac-rate-follower-v0.8.9.zip port/nezha-ota-check
+     dist/xiaomi-usb-dac-rate-follower-v0.8.10.zip port/nezha-ota-check
    ```
 
 3. **预检通过再安装。** 先确认 Magisk 或 KernelSU 的挂载方案正常。重启后检查音频服务是否稳定，并用 DAC 分别播放 44.1 和 48 kHz 的音轨，测试切歌、停止与重新插拔。离线通过不等于这些操作已在手机上验证。
 
 如果要省掉手动卸载这一步，下一版应先增加**挂载前保护**。安装时记录生成覆盖库所用的原厂库哈希；每次启动在覆盖发生前核对当前原厂文件，读不到原库、哈希变化或挂载时序不明就不挂载旧补丁。即使只是系统版本变化，也可以保守地先停用，等人工复验。不要在开机脚本里自动改库或重启音频服务。
 
-保护要针对实际使用的挂载器验证。[Magisk 模块指南](https://topjohnwu.github.io/Magisk/guides.html)和 [KernelSU metamodule 指南](https://kernelsu.org/guide/metamodule.html)可用于核对时序；不能只根据上游说明假定 SukiSU / Hybrid Mount 的行为相同。当前 `v0.8.9` 不包含这项启动保护。
+保护要针对实际使用的挂载器验证。[Magisk 模块指南](https://topjohnwu.github.io/Magisk/guides.html)和 [KernelSU metamodule 指南](https://kernelsu.org/guide/metamodule.html)可用于核对时序；不能只根据上游说明假定 SukiSU / Hybrid Mount 的行为相同。当前 `v0.8.10` 不包含这项启动保护。

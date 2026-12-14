@@ -12,6 +12,7 @@
 | Xiaomi 17 Ultra | `nezha` | Android 17 / API 37<br>`OS4.0.0.28.XPACNXM` | **OTA 离线验证，未实机测试** | 可安装 | AIDL v3 / 新版指令签名 |
 | Xiaomi 17 Ultra | `nezha` | Android 17 / API 37<br>`OS4.0.5.0.XPACNXM` | **设备原库离线验证，未刷入测试** | 可安装 | AIDL v3 / 新版签名与补丁空间适配 |
 | Xiaomi 17 Ultra | `nezha` | Android 17 / API 37<br>`OS4.0.7.0.XPACNXM` | **设备原库离线验证；v0.8.9 实机试用无异常反馈** | 可安装 | 六个目标库与 OS4.0.5.0 相同 |
+| Xiaomi 17 Ultra | `nezha` | Android 17 / API 37<br>`OS4.0.9.0.XPACNXM` | **离线验证及 USB 安装通过** | 可安装 v0.8.10 | 新版精确签名及 CFI 调用目标核验 |
 | Xiaomi 17 Ultra | `nezha` | Android 16 / API 36<br>`OS3.0.309.0.WPACNXM` | **理论适配（OTA 离线）** | 可安装（安装时提示） | AIDL v3 / 原生 HIFI 移植 |
 | Xiaomi 17 | `pudding` | Android 16 / API 36<br>`OS3.0.315.0.WPCCNXM` | **理论适配（OTA 离线）** | 可安装（安装时提示） | AIDL v3 / HAL 移植 |
 | Xiaomi 17 Max | `byron` | Android 16 / API 36<br>`OS3.0.308.0.WAFCNXM` | **理论适配（OTA 离线）** | 可安装（安装时提示） | AIDL v3 / HAL 移植 |
@@ -25,6 +26,8 @@
 `v0.8.7` 补充了 `OS4.0.0.28.XPACNXM` 的框架指令签名，并保留旧版支持。新版固件已通过离线修补、重复应用和混合补丁状态拒绝测试；具体偏移和原始库校验值见[适配记录](docs/android17-nezha-os4-28.md)。该固件仍按已有 Nezha 机型基线安装，这一判断不代表新版固件已经实机验证。
 
 `v0.8.8` 支持 `OS4.0.5.0.XPACNXM`。该版本缩小了原有代码空洞，模块改用经过边界检查的 ELF 尾部填充区，并补充四处精确签名。验证只修改电脑上的原库副本，不需要先安装 overlay；实际刷入的挂载前提仍然保留。详见[本次适配记录](docs/android17-nezha-os4-5-0.md)。
+
+`v0.8.10` 增加 `OS4.0.9.0.XPACNXM` 适配。原有采样率调用规则继续匹配；另外补充三处精确签名，并将代码空洞前的 CFI 调用改为函数内定位及 PLT/GOT 绑定核验。已通过五组原库回归，详见[适配记录](docs/android17-nezha-os4-9-0.md)。
 
 > 本模块支持 Magisk，或安装了有效 metamodule（如 meta-overlayfs）的 KernelSU。
 
@@ -171,6 +174,7 @@ follow the track between 44.1, 48, 88.2, 96, 176.4, 192 and 384 kHz.
 | Xiaomi 17 Ultra   | `nezha`    | Android 17 / API 37<br>`OS4.0.0.28.XPACNXM` | **Offline OTA validated; not hardware tested** | Installable | AIDL v3 / updated instruction signatures |
 | Xiaomi 17 Ultra   | `nezha`    | Android 17 / API 37<br>`OS4.0.5.0.XPACNXM` | **Offline validated against device libraries; not installed** | Installable | AIDL v3 / updated signatures and cave allocation |
 | Xiaomi 17 Ultra   | `nezha`    | Android 17 / API 37<br>`OS4.0.7.0.XPACNXM` | **Offline validated; no issues reported in on-device testing of v0.8.9** | Installable | All six target libraries match OS4.0.5.0 |
+| Xiaomi 17 Ultra   | `nezha`    | Android 17 / API 37<br>`OS4.0.9.0.XPACNXM` | **Offline validation and USB installation passed** | Installable with v0.8.10 | Updated signatures and verified CFI call target |
 | Xiaomi 17 Ultra   | `nezha`    | Android 16 / API 36<br>`OS3.0.309.0.WPACNXM` | **Theoretical (offline OTA)**      | Installable with warning      | AIDL v3 / native HIFI port       |
 | Xiaomi 17         | `pudding`  | Android 16 / API 36<br>`OS3.0.315.0.WPCCNXM` | **Theoretical (offline OTA)**      | Installable with warning      | AIDL v3 / HAL port               |
 | Xiaomi 17 Max     | `byron`    | Android 16 / API 36<br>`OS3.0.308.0.WAFCNXM` | **Theoretical (offline OTA)**      | Installable with warning      | AIDL v3 / HAL port               |

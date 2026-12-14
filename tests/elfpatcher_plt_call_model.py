@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 import struct
 import subprocess
 import sys
@@ -14,6 +15,7 @@ ASSEMBLY = """
 .text
 .type expected_target, %function
 .type other_target, %function
+.type __cfi_slowpath, %function
 .macro sequence
     mov x0, x22
     bl expected_target
@@ -35,6 +37,21 @@ other_probe:
     bl other_target
     ret
 .size other_probe, .-other_probe
+.globl cfi_probe
+.type cfi_probe, %function
+cfi_probe:
+.Lcfi_return:
+    nop
+    .space 0x9c
+    mov x0, #0x4481
+    fmov s8, s0
+    movk x0, #0x8e82, lsl #16
+    movk x0, #0xa6e8, lsl #32
+    movk x0, #0xb25a, lsl #48
+    bl __cfi_slowpath
+    fmov s0, s8
+    b .Lcfi_return
+.size cfi_probe, .-cfi_probe
 """
 
 
@@ -54,6 +71,10 @@ def main() -> None:
         raise SystemExit(f"usage: {sys.argv[0]} HOST_ELFPATCHER NDK_CLANG")
     executable, clang = (str(Path(arg).resolve()) for arg in sys.argv[1:])
     pattern = "e00316aa????????00040091c0035fd6"
+    manifest = (Path(__file__).resolve().parents[1] /
+                "targets/android-17/usecases/hifi-rate-lifecycle.conf").read_text()
+    cave_pattern = re.search(r"^LIFECYCLE_CAVE_ANCHOR='([^']+)'$", manifest, re.M).group(1)
+    cave_call_delta = int(re.search(r"^LIFECYCLE_CAVE_CALL_DELTA=(\d+)$", manifest, re.M).group(1))
 
     def patcher(*arguments: object, expect: str = "") -> str:
         result = subprocess.run(
@@ -86,6 +107,9 @@ def main() -> None:
             target = int(patcher("branch-target", image, call), 0)
             before = image.read_bytes()
             patcher("assert-plt-call", image, call, "expected_target")
+            assert image.read_bytes() == before
+            cave = int(patcher("find", image, "symbol:cfi_probe", cave_pattern), 0)
+            patcher("assert-plt-call", image, cave + cave_call_delta, "__cfi_slowpath")
             assert image.read_bytes() == before
             words.append(patcher("word", image, call))
             targets.append(target)
@@ -160,6 +184,23 @@ def main() -> None:
         else:
             raise AssertionError("DT_JMPREL missing from fixture")
         reject(changed, "dynamic tag disagrees")
+        cave = int(patcher("find", image, "symbol:cfi_probe", cave_pattern), 0)
+        cfi_call = cave + cave_call_delta
+        for kind, destination, expected in (
+            ("B", target, "expected direct AArch64 BL"),
+            ("BL", target, "expected relocation GOT slot"),
+        ):
+            mutant.write_bytes(original)
+            patcher("branch", mutant, cfi_call, destination, kind)
+            before = mutant.read_bytes()
+            patcher("assert-plt-call", mutant, cfi_call, "__cfi_slowpath", expect=expected)
+            assert mutant.read_bytes() == before
+        for offset in (0, 4, 24, 28):
+            changed = bytearray(original)
+            changed[cave + offset] ^= 1
+            mutant.write_bytes(changed)
+            patcher("find", mutant, "symbol:cfi_probe", cave_pattern, expect="did not match")
+            assert mutant.read_bytes() == changed
     print("ELF verified PLT calls: relocation, ambiguity and bad targets passed")
 
 
